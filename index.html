@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secret Santa Generator</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: { extend: {
+      colors: { evergreen: '#16423C', cranberry: '#B83232', gold: '#D4A359', snow: '#FAF8F5' },
+      fontFamily: { display: ['"Playfair Display"', 'serif'], body: ['Inter', 'sans-serif'] }
+    } }
+  };
+</script>
+<style>
+  html { scroll-behavior: smooth; }
+  body { font-family: 'Inter', sans-serif; background: #FAF8F5; }
+  @keyframes shake {
+    0%,100% { transform: rotate(0) scale(1); }
+    10% { transform: rotate(-14deg) scale(1.05); } 20% { transform: rotate(14deg) scale(1.08); }
+    30% { transform: rotate(-16deg) scale(1.1); } 40% { transform: rotate(16deg) scale(1.12); }
+    50% { transform: rotate(-12deg) scale(1.14); } 60% { transform: rotate(12deg) scale(1.16); }
+    70% { transform: rotate(-8deg) scale(1.18); } 80% { transform: rotate(8deg) scale(1.2); }
+    90% { transform: rotate(-4deg) scale(1.22); }
+  }
+  @keyframes pop { 0% { opacity: 0; transform: scale(.8) translateY(12px); } 100% { opacity: 1; transform: scale(1) translateY(0); } }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  .gift-shake { animation: shake 1.2s ease-in-out; display: inline-block; }
+  .pop-in { animation: pop .5s cubic-bezier(.2,.9,.3,1.2) both; }
+  .fade-in { animation: fadeIn .2s ease both; }
+  @media (prefers-reduced-motion: reduce) { .gift-shake, .pop-in, .fade-in { animation: none; } html { scroll-behavior: auto; } }
+  .btn { display:inline-flex; align-items:center; justify-content:center; gap:.4rem; border-radius:.75rem; font-weight:600; transition: all .15s; cursor:pointer; }
+  .btn:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid #D4A359; outline-offset: 2px; }
+  .btn-primary { background:#B83232; color:#fff; padding:.75rem 1.25rem; }
+  .btn-primary:hover:not(:disabled) { background:#9c2828; }
+  .btn-green { background:#16423C; color:#fff; padding:.6rem 1rem; }
+  .btn-green:hover { background:#0f2f2b; }
+  .btn-ghost { background:#fff; color:#16423C; border:1px solid #d6d3d1; padding:.5rem .85rem; font-size:.85rem; }
+  .btn-ghost:hover { background:#f5f5f4; }
+  .btn-danger { background:#fff; color:#B83232; border:1px solid #B83232; padding:.4rem .75rem; font-size:.8rem; }
+  .btn-danger:hover { background:#B83232; color:#fff; }
+  .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .field { width:100%; border:1px solid #d6d3d1; border-radius:.65rem; padding:.6rem .8rem; background:#fff; font-size:.95rem; }
+  .field:focus { border-color:#16423C; }
+  .card { background:#fff; border:1px solid #ece7df; border-radius:1.25rem; box-shadow: 0 1px 2px rgba(22,66,60,.05); }
+  .code-mask { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:.75rem; color:#78716c; }
+</style>
+</head>
+<body class="min-h-screen flex flex-col text-stone-800">
+
+<header class="bg-evergreen text-snow">
+  <div class="max-w-3xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
+    <div class="flex items-center gap-2">
+      <span class="text-2xl" aria-hidden="true">🎄</span>
+      <h1 class="font-display font-bold text-xl sm:text-2xl">Secret Santa</h1>
+    </div>
+    <button id="toggleBtn" type="button" class="btn bg-gold text-evergreen text-sm px-4 py-2 hover:brightness-95">⚙️ Organizer Mode</button>
+  </div>
+</header>
+
+<main id="app" class="flex-1 w-full max-w-3xl mx-auto px-4 py-6"></main>
+
+<footer class="text-center text-xs text-stone-500 py-6 px-4">
+  <p>Everything happens on your device — no accounts, no servers.</p>
+  <p id="footerOrgWrap" class="mt-1"><a id="footerOrg" href="#" class="underline decoration-dotted hover:text-evergreen">Organizer Mode</a></p>
+</footer>
+
+<div id="modal-root"></div>
+<div id="toast" class="fixed left-1/2 -translate-x-1/2 bottom-6 z-[60] hidden bg-evergreen text-snow text-sm font-medium px-4 py-2.5 rounded-full shadow-lg max-w-[90vw] text-center" role="status" aria-live="polite"></div>
+<canvas id="confetti" class="fixed inset-0 z-50 pointer-events-none hidden" aria-hidden="true"></canvas>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- helpers ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 9);
+const LS_SETUP = 'santa.setup.v1', LS_DRAW = 'santa.draw.v1';
+const FAM_COLORS = ['#B83232', '#16423C', '#C98A2B', '#3B6EA5', '#7A4E9E', '#2F8F83', '#C2672B', '#8A5A44'];
+const NEUTRAL = '#78716C';
+const TRASH = '<svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
+
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const wipe = k => { try { localStorage.removeItem(k); } catch (e) {} };
+
+function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = t; ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (_) {}
+    ta.remove(); return ok;
+  }
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 2200);
+}
+
+/* ---------- modals (no alert/confirm) ---------- */
+function showModal({ title, html, buttons }) {
+  closeModal();
+  const root = $('#modal-root');
+  root.innerHTML = `
+    <div class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/50 fade-in" data-modal-bg>
+      <div class="card w-full max-w-md p-6 pop-in" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <h3 id="modalTitle" class="font-display text-xl font-bold text-evergreen mb-3">${esc(title)}</h3>
+        <div class="text-sm text-stone-700 space-y-3">${html}</div>
+        <div class="mt-5 flex flex-wrap justify-end gap-2">
+          ${buttons.map((b, i) => `<button type="button" data-mbtn="${i}" class="btn ${b.cls || 'btn-ghost'}">${esc(b.label)}</button>`).join('')}
+        </div>
+      </div>
+    </div>`;
+  root.querySelectorAll('[data-mbtn]').forEach(el => el.addEventListener('click', async () => {
+    const b = buttons[+el.dataset.mbtn];
+    const keep = b.onClick ? await b.onClick() : undefined;
+    if (keep !== false) closeModal();
+  }));
+  root.firstElementChild.addEventListener('click', e => { if (e.target.hasAttribute('data-modal-bg')) closeModal(); });
+  const first = root.querySelector('textarea, input') || root.querySelector('[data-mbtn]:last-child');
+  if (first) first.focus();
+}
+function closeModal() { $('#modal-root').innerHTML = ''; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+const infoModal = (title, html) => showModal({ title, html, buttons: [{ label: 'Got it', cls: 'btn-green' }] });
+
+/* ---------- encoding ---------- */
+const b64 = {
+  enc(bytes) { let s = ''; bytes.forEach(b => s += String.fromCharCode(b)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+  dec(str) { str = str.replace(/-/g, '+').replace(/_/g, '/'); while (str.length % 4) str += '='; return Uint8Array.from(atob(str), c => c.charCodeAt(0)); }
+};
+function fnv(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16).padStart(8, '0'); }
+function keystream(seed, n) {
+  let h = 0x811c9dc5; for (const ch of seed + '|santa') { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193); }
+  let a = h >>> 0; const out = new Uint8Array(n);
+  for (let i = 0; i < n; i++) { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; out[i] = ((t ^ (t >>> 14)) >>> 0) & 255; }
+  return out;
+}
+function randomSalt() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', r = new Uint8Array(6);
+  (window.crypto || {}).getRandomValues ? crypto.getRandomValues(r) : r.forEach((_, i) => r[i] = Math.random() * 256);
+  return Array.from(r, b => chars[b % chars.length]).join('');
+}
+function makeCode(obj) {
+  const salt = randomSalt(), json = JSON.stringify(obj);
+  const bytes = new TextEncoder().encode(fnv(salt + json) + json);
+  const ks = keystream(salt, bytes.length);
+  return 'SANTA-' + salt + b64.enc(bytes.map((b, i) => b ^ ks[i]));
+}
+function decodeCode(raw) {
+  const m = String(raw || '').match(/SANTA-([A-Za-z0-9]{6})([A-Za-z0-9_-]+)/i);
+  if (!m) return { err: 'format' };
+  try {
+    const bytes = b64.dec(m[2]), ks = keystream(m[1], bytes.length);
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.map((b, i) => b ^ ks[i]));
+    const chk = text.slice(0, 8), json = text.slice(8);
+    if (fnv(m[1] + json) !== chk) return { err: 'integrity' };
+    const d = JSON.parse(json);
+    if (!d || !d.g || !d.r) return { err: 'integrity' };
+    return { data: d, code: m[0] };
+  } catch (e) { return { err: 'integrity' }; }
+}
+function makeSync(obj) { const json = JSON.stringify(obj); return 'SYNC-' + b64.enc(new TextEncoder().encode(fnv(json) + json)); }
+function readSync(raw) {
+  const m = String(raw || '').trim().match(/SYNC-([A-Za-z0-9_-]+)/);
+  if (!m) return null;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(b64.dec(m[1]));
+    const json = text.slice(8);
+    if (fnv(json) !== text.slice(0, 8)) return null;
+    const d = JSON.parse(json);
+    return d && Array.isArray(d.entries) ? d : null;
+  } catch (e) { return null; }
+}
+
+/* ---------- state ---------- */
+const defaultSetup = () => ({ eventName: '', budget: '', notes: '', families: [], people: [], familyRule: true, exclusions: [] });
+let setup = Object.assign(defaultSetup(), load(LS_SETUP, {}));
+let draw = load(LS_DRAW, null);
+let view = 'reveal';
+let linkMode = false;
+let bulkOpen = false, bulkText = '', bulkMsg = '';
+let ruleDraft = { a: '', b: '', mutual: false };
+let participant = { linked: false, code: '', name: '', error: '', match: null, phase: 'idle' };
+const persistSetup = () => save(LS_SETUP, setup);
+const persistDraw = () => draw ? save(LS_DRAW, draw) : wipe(LS_DRAW);
+const app = $('#app');
+
+/* ---------- people / families / rules ---------- */
+const famById = id => setup.families.find(f => f.id === id);
+const personById = id => setup.people.find(p => p.id === id);
+const nameKey = s => s.trim().toLowerCase();
+
+function addFamily(name) {
+  const f = { id: uid(), name: name || nextFamilyName(), color: FAM_COLORS[setup.families.length % FAM_COLORS.length] };
+  setup.families.push(f); return f;
+}
+function nextFamilyName() { let n = 1; while (setup.families.some(f => nameKey(f.name) === 'family ' + n)) n++; return 'Family ' + n; }
+function addPeople(names, famId) {
+  let added = 0, skipped = 0;
+  names.map(n => n.trim()).filter(Boolean).forEach(n => {
+    if (setup.people.some(p => nameKey(p.name) === nameKey(n))) { skipped++; return; }
+    setup.people.push({ id: uid(), name: n, fam: famId || null }); added++;
+  });
+  return { added, skipped };
+}
+function parseBulk(text) {
+  const lines = text.replace(/\r/g, '').split('\n');
+  const hasHeader = lines.some(l => /^\s*[^,:]+:\s*(.*)$/.test(l) && l.trim().length > 0);
+  const groups = []; // {family|null, names[]}
+  if (hasHeader) {
+    let cur = null;
+    lines.forEach(line => {
+      const t = line.trim();
+      if (!t) { cur = null; return; }
+      const m = t.match(/^([^,:]+):\s*(.*)$/);
+      if (m) {
+        cur = { family: m[1].trim(), names: [] }; groups.push(cur);
+        if (m[2]) cur.names.push(...m[2].split(','));
+      } else {
+        if (!cur) { cur = { family: null, names: [] }; groups.push(cur); }
+        cur.names.push(...t.split(','));
+      }
+    });
+  } else {
+    const paras = text.replace(/\r/g, '').split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+    paras.forEach(p => groups.push({ family: paras.length > 1 ? '' : null, names: p.split(/[\n,]/) }));
+  }
+  return groups;
+}
+function applyBulk(text) {
+  const groups = parseBulk(text); let added = 0, skipped = 0;
+  groups.forEach(g => {
+    let famId = null;
+    if (g.family === '') famId = addFamily().id;
+    else if (g.family) {
+      const ex = setup.families.find(f => nameKey(f.name) === nameKey(g.family));
+      famId = (ex || addFamily(g.family)).id;
+    }
+    const r = addPeople(g.names, famId); added += r.added; skipped += r.skipped;
+  });
+  setup.families = setup.families.filter(f => setup.people.some(p => p.fam === f.id) || true);
+  return { added, skipped };
+}
+function removePerson(id) {
+  setup.people = setup.people.filter(p => p.id !== id);
+  setup.exclusions = setup.exclusions.filter(r => r.a !== id && r.b !== id);
+}
+
+function allowed(a, b) {
+  if (a.id === b.id) return false;
+  if (setup.familyRule && a.fam && a.fam === b.fam) return false;
+  for (const r of setup.exclusions) {
+    if (r.a === a.id && r.b === b.id) return false;
+    if (r.mutual && r.a === b.id && r.b === a.id) return false;
+  }
+  return true;
+}
+function autoPairCount() {
+  const c = {}; setup.people.forEach(p => { if (p.fam) c[p.fam] = (c[p.fam] || 0) + 1; });
+  return Object.values(c).reduce((s, k) => s + k * (k - 1) / 2, 0);
+}
+function maxMatching(ppl) {
+  const n = ppl.length;
+  const adj = ppl.map(a => ppl.map((b, j) => allowed(a, b) ? j : -1).filter(j => j >= 0));
+  const matchR = Array(n).fill(-1);
+  const tr = (u, seen) => { for (const v of adj[u]) { if (seen[v]) continue; seen[v] = true; if (matchR[v] < 0 || tr(matchR[v], seen)) { matchR[v] = u; return true; } } return false; };
+  let c = 0; for (let u = 0; u < n; u++) if (tr(u, Array(n).fill(false))) c++;
+  return c;
+}
+function feasibility() {
+  const ppl = setup.people, n = ppl.length;
+  if (n < 3) return { ok: false, soft: true, msg: 'Add at least 3 people to generate a draw.' };
+  const seen = {}; for (const p of ppl) { const k = nameKey(p.name); if (seen[k]) return { ok: false, msg: `Two people are named "${p.name}". Give each person a unique name.` }; seen[k] = 1; }
+  if (setup.familyRule) {
+    for (const f of setup.families) {
+      const k = ppl.filter(p => p.fam === f.id).length;
+      if (k * 2 > n) return { ok: false, msg: `${f.name} has ${k} of ${n} people — more than half the group. Their members can't all draw someone outside the family. Add more people, split the family, or turn off the family rule.` };
+    }
+  }
+  if (maxMatching(ppl) < n) return { ok: false, msg: 'These exclusion rules conflict, so no valid draw exists. Remove or loosen a family rule or an individual exclusion.' };
+  return { ok: true, msg: `${n} people · a valid draw is possible.` };
+}
+function generate(ppl) {
+  const n = ppl.length;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const opts = ppl.map(a => shuffle(ppl.map((b, j) => allowed(a, b) ? j : -1).filter(j => j >= 0)));
+    const order = shuffle([...Array(n).keys()]);
+    const assign = Array(n).fill(-1), used = Array(n).fill(false);
+    let nodes = 0;
+    const solve = done => {
+      if (done === n) return true;
+      if (++nodes > 100000) return false;
+      let best = -1, bc = 1e9;
+      for (const i of order) {
+        if (assign[i] >= 0) continue;
+        let c = 0; for (const j of opts[i]) if (!used[j]) c++;
+        if (c < bc) { bc = c; best = i; if (c === 0) return false; }
+      }
+      for (const j of opts[best]) {
+        if (used[j]) continue;
+        assign[best] = j; used[j] = true;
+        if (solve(done + 1)) return true;
+        assign[best] = -1; used[j] = false;
+        if (nodes > 100000) return false;
+      }
+      return false;
+    };
+    if (solve(0)) return assign;
+  }
+  return null;
+}
+
+/* ---------- hosted URL / links ---------- */
+function detectHostedUrl() {
+  try {
+    const { protocol, hostname, origin, pathname } = location;
+    if (protocol !== 'https:') return '';
+    if (/^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(hostname)) return '';
+    if (/(usercontent|claude\.ai|anthropic|webcontainer|stackblitz|codepen|codesandbox|jsfiddle|preview|--|\.local$)/i.test(hostname)) return '';
+    return origin + pathname.replace(/index\.html$/, '');
+  } catch (e) { return ''; }
+}
+const validWeb = u => /^https:\/\/\S+/i.test((u || '').trim());
+function magicLink(e) { return validWeb(draw.webLink) ? draw.webLink.trim().split('#')[0] + '#' + e.code : null; }
+function inviteMessage(e) {
+  const link = magicLink(e);
+  const L = [`🎅 Hi ${e.giver}! You've been drawn for ${draw.eventName || 'our Secret Santa'}.`];
+  if (draw.budget) L.push(`💰 Budget: ${draw.budget}`);
+  if (draw.notes) L.push(`📅 ${draw.notes}`);
+  L.push('');
+  if (link) L.push('Tap to find out who you got 🎁', link);
+  else L.push(`Open ${validWeb(draw.webLink) ? draw.webLink : 'the Secret Santa page'} and paste this code to reveal your match:`, e.code);
+  return L.join('\n');
+}
+
+/* ---------- shared UI ---------- */
+function stepCard(num, title, body, sub) {
+  return `<section class="card p-5 sm:p-6 mb-5">
+    <div class="flex items-start gap-3 mb-4">
+      <span class="shrink-0 w-8 h-8 rounded-full bg-evergreen text-snow font-bold flex items-center justify-center text-sm">${num}</span>
+      <div><h3 class="font-display text-xl font-bold text-evergreen leading-tight">${title}</h3>${sub ? `<p class="text-sm text-stone-500 mt-0.5">${sub}</p>` : ''}</div>
+    </div>${body}</section>`;
+}
+function updateChrome() {
+  const btn = $('#toggleBtn');
+  btn.textContent = view === 'reveal' ? '⚙️ Organizer Mode' : '🎁 Reveal Screen';
+  btn.classList.toggle('hidden', linkMode);
+  $('#footerOrgWrap').classList.toggle('hidden', linkMode);
+}
+function toggleView() { view = view === 'reveal' ? 'organizer' : 'reveal'; render(); window.scrollTo(0, 0); }
+$('#toggleBtn').addEventListener('click', toggleView);
+$('#footerOrg').addEventListener('click', e => { e.preventDefault(); if (!linkMode) { view = 'organizer'; render(); window.scrollTo(0, 0); } });
+
+function render() {
+  const y = window.scrollY;
+  updateChrome();
+  if (view === 'reveal') renderReveal();
+  else if (draw) renderDashboard();
+  else renderSetup();
+  window.scrollTo(0, y);
+}
+
+/* ---------- ORGANIZER: SETUP ---------- */
+function famCard(fam) {
+  const key = fam ? fam.id : 'none';
+  const members = setup.people.filter(p => (p.fam || null) === (fam ? fam.id : null));
+  const color = fam ? fam.color : NEUTRAL;
+  const opts = p => `<option value="" ${!p.fam ? 'selected' : ''}>No Family</option>` +
+    setup.families.map(f => `<option value="${f.id}" ${p.fam === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('');
+  return `<div class="rounded-2xl p-4 border" style="border-color:${color}55;background:${color}0F;border-left:6px solid ${color}">
+    <div class="flex items-center justify-between gap-2 mb-3">
+      ${fam
+        ? `<input class="field font-semibold !py-1.5" style="max-width:15rem" value="${esc(fam.name)}" data-chg="renameFam" data-id="${fam.id}" aria-label="Family name" maxlength="40">`
+        : `<div><p class="font-semibold">No Family</p><p class="text-xs text-stone-500">Solo participants can draw anyone.</p></div>`}
+      <div class="flex items-center gap-2"><span class="text-xs text-stone-500">${members.length}</span>
+      ${fam ? `<button type="button" class="btn btn-danger" data-act="removeFam" data-id="${fam.id}" title="Remove group (members move to No Family)">${TRASH}<span class="hidden sm:inline">Remove group</span></button>` : ''}</div>
+    </div>
+    <ul class="space-y-2 mb-3">
+      ${members.map(p => `<li class="flex items-center gap-2 bg-white/80 rounded-xl px-3 py-2">
+        <span class="flex-1 font-medium truncate">${esc(p.name)}</span>
+        <select class="field !w-auto !py-1 !text-sm" data-chg="movePerson" data-id="${p.id}" aria-label="Move ${esc(p.name)} to family">${opts(p)}</select>
+        <button type="button" class="text-stone-400 hover:text-cranberry p-1" data-act="removePerson" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">${TRASH}</button>
+      </li>`).join('') || '<li class="text-sm text-stone-400 italic">No one here yet.</li>'}
+    </ul>
+    <div class="flex gap-2">
+      <input id="add-${key}" class="field" placeholder="Add a name…" data-enter="addPerson" data-fam="${fam ? fam.id : ''}" maxlength="40">
+      <button type="button" class="btn btn-green shrink-0" data-act="addPerson" data-fam="${fam ? fam.id : ''}">Add</button>
+    </div></div>`;
+}
+function ruleText(r) {
+  const a = personById(r.a), b = personById(r.b); if (!a || !b) return '';
+  return r.mutual ? `<b>${esc(a.name)}</b> and <b>${esc(b.name)}</b> can't draw each other` : `<b>${esc(a.name)}</b> can't draw <b>${esc(b.name)}</b>`;
+}
+function renderSetup() {
+  const f = feasibility(), n = setup.people.length;
+  const pOpts = sel => `<option value="">Choose…</option>` + setup.people.map(p => `<option value="${p.id}" ${sel === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  app.innerHTML = `
+  <div class="mb-6 flex flex-wrap items-end justify-between gap-3">
+    <div>
+      <h2 class="font-display text-3xl font-bold text-evergreen">Organizer Setup</h2>
+      <p class="text-stone-600 text-sm mt-1">Set up your group, then generate blind codes. <span class="font-medium">Auto-saved on this device.</span></p>
+    </div>
+    <button type="button" class="btn btn-ghost" data-act="loadSync">🔄 Load Sync Code</button>
+  </div>
+
+  ${stepCard(1, 'Event Details (Optional)', `
+    <div class="grid sm:grid-cols-2 gap-3">
+      <label class="block text-sm font-medium">Event name<input class="field mt-1" data-inp="evt" data-field="eventName" value="${esc(setup.eventName)}" placeholder="Family Christmas 2026" maxlength="80"></label>
+      <label class="block text-sm font-medium">Budget / spending limit<input class="field mt-1" data-inp="evt" data-field="budget" value="${esc(setup.budget)}" placeholder="$25" maxlength="40"></label>
+    </div>
+    <label class="block text-sm font-medium mt-3">Exchange date / notes<textarea class="field mt-1" rows="2" data-inp="evt" data-field="notes" placeholder="Dec 24th at Grandma's — wrap it up!" maxlength="200">${esc(setup.notes)}</textarea></label>`)}
+
+  ${stepCard(2, 'People & Families', `
+    <details id="bulkDetails" class="mb-4 rounded-xl border border-stone-200 bg-snow" ${bulkOpen ? 'open' : ''}>
+      <summary class="cursor-pointer px-4 py-3 font-semibold text-evergreen select-none">📋 Bulk Add</summary>
+      <div class="px-4 pb-4 space-y-3">
+        <p class="text-xs text-stone-500 leading-relaxed">Paste names separated by commas or new lines. Use <code class="bg-white px-1 rounded">Family Name:</code> headers to create families, or separate groups with a blank line (they become Family 1, Family 2…). A plain list goes to “No Family”.</p>
+        <textarea id="bulkText" class="field font-mono !text-sm" rows="6" data-inp="bulk" placeholder="Garcia Family:\nMaria, Luis, Ana\n\nSmith Family:\nJohn\nJane">${esc(bulkText)}</textarea>
+        <div class="flex items-center gap-3"><button type="button" class="btn btn-green" data-act="bulkAdd">Add names</button><span class="text-sm text-stone-600">${esc(bulkMsg)}</span></div>
+      </div>
+    </details>
+    <div class="space-y-3">
+      ${setup.families.map(famCard).join('')}
+      ${famCard(null)}
+    </div>
+    <button type="button" class="btn btn-ghost mt-4" data-act="addFam">＋ Add family group</button>`,
+    `${n} ${n === 1 ? 'person' : 'people'} · ${setup.families.length} ${setup.families.length === 1 ? 'family' : 'families'}`)}
+
+  ${stepCard(3, 'Exclusion Rules', `
+    <label class="flex items-start gap-3 cursor-pointer">
+      <input type="checkbox" class="mt-1 w-5 h-5 accent-[#16423C]" data-chg="familyRule" ${setup.familyRule ? 'checked' : ''}>
+      <span><span class="font-semibold">Families cannot draw each other</span>
+      <span class="block text-sm text-stone-500">Blocks same-family pairs. “No Family” people can draw anyone.</span></span>
+    </label>
+    <p class="mt-2 inline-block text-xs font-semibold rounded-full px-3 py-1 ${setup.familyRule ? 'bg-evergreen/10 text-evergreen' : 'bg-stone-100 text-stone-500'}">
+      ${setup.familyRule ? `${autoPairCount()} automatic blocked ${autoPairCount() === 1 ? 'pair' : 'pairs'} active` : 'Family rule is off'}</p>
+
+    <div class="mt-5 pt-5 border-t border-stone-200">
+      <h4 class="font-semibold mb-1">Extra individual exclusions <span class="text-stone-400 font-normal">(optional)</span></h4>
+      ${n < 2 ? '<p class="text-sm text-stone-500">Add at least two people to create pair rules.</p>' : `
+      <div class="grid sm:grid-cols-[1fr_auto_1fr] gap-2 items-center mt-2">
+        <select class="field" data-chg="ruleA" aria-label="First person">${pOpts(ruleDraft.a)}</select>
+        <span class="text-center text-sm text-stone-500">can't draw</span>
+        <select class="field" data-chg="ruleB" aria-label="Second person">${pOpts(ruleDraft.b)}</select>
+      </div>
+      <div class="flex flex-wrap items-center gap-4 mt-3">
+        <label class="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" class="w-4 h-4 accent-[#16423C]" data-chg="ruleMutual" ${ruleDraft.mutual ? 'checked' : ''}> Block both ways (mutual)</label>
+        <button type="button" class="btn btn-green" data-act="addRule">Add rule</button>
+      </div>`}
+      ${setup.exclusions.length ? `<ul class="mt-4 space-y-2">${setup.exclusions.map(r => `
+        <li class="flex items-center justify-between gap-3 bg-snow border border-stone-200 rounded-xl px-3 py-2">
+          <span class="text-sm">${ruleText(r)}</span>
+          <button type="button" class="btn btn-danger shrink-0" data-act="removeRule" data-id="${r.id}">${TRASH} Remove</button>
+        </li>`).join('')}</ul>
+        ${setup.exclusions.length >= 2 ? `<button type="button" class="btn btn-danger mt-3" data-act="clearRules">${TRASH} Clear All Rules</button>` : ''}` : ''}
+    </div>
+
+    <div class="mt-5 rounded-xl px-4 py-3 text-sm ${f.ok ? 'bg-emerald-50 border border-emerald-200 text-emerald-900' : 'bg-amber-50 border border-amber-300 text-amber-900'}" role="status">
+      ${f.ok ? '✅ ' : '⚠️ '}${esc(f.msg)}
+    </div>`)}
+
+  <div class="card p-5 sm:p-6 text-center">
+    <p class="text-sm text-stone-600 mb-4">Matches are encoded into blind codes — <b>even you won't see who drew whom.</b></p>
+    <button type="button" class="btn btn-primary text-lg w-full sm:w-auto sm:px-10" data-act="generate" ${f.ok ? '' : 'disabled'}>🎁 Generate Secret Santa</button>
+    ${f.ok ? '' : '<p class="text-xs text-amber-700 mt-2">Fix the warning above to enable this button.</p>'}
+  </div>`;
+}
+
+/* ---------- ORGANIZER: DASHBOARD ---------- */
+function maskCode(c) { return c.slice(0, 11) + '••••••••'; }
+function renderDashboard() {
+  const total = draw.entries.length, sent = draw.entries.filter(e => e.sent).length;
+  const pct = total ? Math.round(sent / total * 100) : 0;
+  const groups = [], seen = {};
+  draw.entries.forEach((e, i) => {
+    const k = e.fam || ''; if (!(k in seen)) { seen[k] = { name: k || 'No Family', color: e.color || NEUTRAL, items: [] }; groups.push(seen[k]); }
+    seen[k].items.push({ e, i });
+  });
+  const hasLink = validWeb(draw.webLink);
+  app.innerHTML = `
+  <div class="mb-6">
+    <h2 class="font-display text-3xl font-bold text-evergreen">Blind Results Dashboard</h2>
+    <p class="text-stone-600 text-sm mt-1">${esc(draw.eventName || 'Secret Santa')} — the draw is done and <b>you can't see who drew whom</b>. Send each person their private link or code.</p>
+  </div>
+
+  <section class="card p-5 mb-5">
+    <label class="block text-sm font-semibold" for="webLink">Web page link to include in messages</label>
+    <input id="webLink" class="field mt-1" value="${esc(draw.webLink || '')}" placeholder="https://your-site.netlify.app/" data-inp="weblink" data-chg="weblinkCommit" inputmode="url" autocapitalize="off" autocomplete="off">
+    <p id="linkWarn" class="text-xs mt-1.5 ${draw.webLink && !hasLink ? 'text-amber-700' : 'hidden'}">⚠️ The link must start with <b>https://</b> — otherwise 1-tap links can't be created.</p>
+    <p class="text-xs mt-1.5 text-stone-500 ${draw.webLink ? 'hidden' : ''}" id="linkHint">Paste your hosted page URL to generate 1-tap personal links. Without it, people get a code to paste.</p>
+    ${hasLink ? '<p class="text-xs mt-1.5 text-emerald-700">✅ 1-tap magic links are on.</p>' : ''}
+  </section>
+
+  <section class="card p-5 mb-5">
+    <div class="flex items-center justify-between mb-2"><h3 class="font-semibold">Sent progress</h3><span class="text-sm font-semibold text-evergreen">${sent} / ${total} sent</span></div>
+    <div class="h-3 rounded-full bg-stone-200 overflow-hidden" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${sent}"><div class="h-full bg-cranberry transition-all" style="width:${pct}%"></div></div>
+    <div class="grid grid-cols-2 gap-2 mt-4">
+      <button type="button" class="btn btn-green col-span-2 sm:col-span-1" data-act="copyAllMsgs">📋 Copy All Messages</button>
+      <button type="button" class="btn btn-ghost col-span-2 sm:col-span-1" data-act="syncOut">🔄 Desktop-to-Phone Sync</button>
+      <button type="button" class="btn btn-ghost" data-act="copyAllCodes">Copy All Codes (Backup)</button>
+      <button type="button" class="btn btn-danger" data-act="newDraw">Start New Draw</button>
+    </div>
+  </section>
+
+  ${groups.map(g => `
+  <section class="mb-5">
+    <h3 class="font-display font-bold text-lg mb-2 flex items-center gap-2"><span class="w-3 h-3 rounded-full" style="background:${g.color}"></span>${esc(g.name)}</h3>
+    <ul class="space-y-2">
+      ${g.items.map(({ e, i }) => `
+      <li class="card p-3 sm:p-4" style="border-left:5px solid ${g.color}">
+        <div class="flex items-center gap-3">
+          <input type="checkbox" class="w-5 h-5 accent-[#16423C] shrink-0" data-chg="toggleSent" data-i="${i}" ${e.sent ? 'checked' : ''} aria-label="Mark ${esc(e.giver)} as sent">
+          <div class="min-w-0 flex-1"><p class="font-semibold truncate ${e.sent ? 'text-stone-400 line-through' : ''}">${esc(e.giver)}</p><p class="code-mask truncate">${esc(maskCode(e.code))}</p></div>
+        </div>
+        <div class="flex flex-wrap gap-2 mt-3">
+          <a class="btn btn-primary !py-2 !px-3 !text-sm" href="sms:?&body=${encodeURIComponent(inviteMessage(e))}" data-act="sms" data-i="${i}">💬 Text</a>
+          <button type="button" class="btn btn-ghost" data-act="copyMsg" data-i="${i}">Copy Text</button>
+          <button type="button" class="btn btn-ghost" data-act="copyLinkOrCode" data-i="${i}">${hasLink ? 'Copy Link' : 'Copy Code'}</button>
+        </div>
+      </li>`).join('')}
+    </ul>
+  </section>`).join('')}`;
+}
+
+/* ---------- PARTICIPANT ---------- */
+function loadFromUrl() {
+  let raw = '';
+  if (/^#SANTA-/i.test(location.hash)) raw = decodeURIComponent(location.hash.slice(1));
+  else { try { raw = new URLSearchParams(location.search).get('code') || ''; } catch (e) {} }
+  if (!raw) return false;
+  linkMode = true; view = 'reveal';
+  const r = decodeCode(raw);
+  participant = { linked: false, code: raw, name: '', error: '', match: null, phase: 'idle' };
+  if (r.data) { participant.linked = true; participant.name = r.data.g; participant.code = r.code; }
+  else participant.error = errMsg(r.err);
+  return true;
+}
+function errMsg(err) {
+  return err === 'format'
+    ? 'That doesn’t look like a Secret Santa code. Codes start with SANTA- — try copying the whole thing again.'
+    : 'This code looks incomplete or has been changed. Please copy the full code again.';
+}
+function clearUrlCode() {
+  try {
+    const p = new URLSearchParams(location.search); p.delete('code');
+    const q = p.toString();
+    history.replaceState(null, '', location.pathname + (q ? '?' + q : ''));
+  } catch (e) {}
+}
+function renderReveal() {
+  const p = participant;
+  let body;
+  if (p.phase === 'shaking') {
+    body = `<div class="text-center py-10"><div class="gift-shake text-8xl" aria-hidden="true">🎁</div><p class="mt-6 font-display text-xl text-evergreen">Unwrapping…</p></div>`;
+  } else if (p.phase === 'revealed' && p.match) {
+    const m = p.match;
+    body = `<div class="text-center pop-in">
+      <p class="text-sm uppercase tracking-widest text-stone-500">${esc(m.g)}, you're Secret Santa for</p>
+      <div class="my-5 rounded-3xl p-8 text-snow shadow-lg" style="background:linear-gradient(135deg,#16423C,#1f5c53)">
+        <p class="text-5xl mb-2" aria-hidden="true">🎄</p>
+        <p class="font-display text-4xl sm:text-5xl font-extrabold break-words">${esc(m.r)}</p>
+      </div>
+      <div class="space-y-2 text-sm">
+        ${m.e ? `<p class="inline-block bg-gold/20 text-evergreen font-semibold rounded-full px-4 py-1.5">🎉 ${esc(m.e)}</p><br>` : ''}
+        ${m.b ? `<p class="inline-block bg-white border border-stone-200 rounded-full px-4 py-1.5">💰 Budget: <b>${esc(m.b)}</b></p><br>` : ''}
+        ${m.n ? `<p class="inline-block bg-white border border-stone-200 rounded-2xl px-4 py-2 max-w-md">📅 ${esc(m.n)}</p>` : ''}
+      </div>
+      <p class="text-sm text-cranberry font-semibold mt-5">🤫 Shh — keep it secret!</p>
+      <button type="button" class="btn btn-ghost mt-5" data-act="hideClear">🙈 Hide &amp; Clear</button>
+    </div>`;
+  } else if (p.linked) {
+    body = `<div class="text-center">
+      <div class="text-7xl mb-3" aria-hidden="true">🎁</div>
+      <h2 class="font-display text-3xl font-bold text-evergreen">Hi ${esc(p.name)}!</h2>
+      <p class="text-stone-600 mt-2">Your Secret Santa match is wrapped and waiting.</p>
+      <button type="button" class="btn btn-primary text-lg mt-6 px-8 py-4 w-full sm:w-auto" data-act="unwrap">🎁 Unwrap My Match</button>
+      <p class="mt-5"><a href="#" class="text-sm text-stone-500 underline decoration-dotted" data-act="manual">Enter a different code manually</a></p>
+    </div>`;
+  } else {
+    body = `<div class="text-center mb-5"><div class="text-6xl mb-2" aria-hidden="true">🎅</div>
+      <h2 class="font-display text-3xl font-bold text-evergreen">Reveal My Match</h2>
+      <p class="text-stone-600 mt-1 text-sm">Paste the private code you were sent to find out who you're gifting.</p></div>
+      <label class="block text-sm font-semibold" for="pcode">Your code</label>
+      <div class="flex gap-2 mt-1">
+        <input id="pcode" class="field font-mono !text-sm" placeholder="SANTA-…" value="${esc(p.code)}" data-inp="pcode" data-enter="unwrap" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="button" class="btn btn-ghost shrink-0" data-act="pasteCode">📋 Paste</button>
+      </div>
+      <p id="pErr" class="text-sm text-cranberry mt-2 ${p.error ? '' : 'hidden'}" role="alert">${esc(p.error)}</p>
+      <button type="button" class="btn btn-primary text-lg w-full mt-4" data-act="unwrap">🎁 Unwrap My Match</button>`;
+  }
+  app.innerHTML = `<div class="card p-6 sm:p-8 max-w-xl mx-auto">${body}</div>`;
+}
+function startConfetti() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const c = $('#confetti'), ctx = c.getContext('2d');
+  c.width = innerWidth; c.height = innerHeight; c.classList.remove('hidden');
+  const cols = ['#B83232', '#D4A359', '#16423C', '#FAF8F5', '#E8C27F', '#e25b5b'];
+  const parts = Array.from({ length: 170 }, () => ({
+    x: innerWidth / 2 + (Math.random() - .5) * 240, y: innerHeight * .4,
+    vx: (Math.random() - .5) * 15, vy: -Math.random() * 15 - 4, g: .35 + Math.random() * .2,
+    s: 6 + Math.random() * 7, r: Math.random() * 6.28, vr: (Math.random() - .5) * .35, c: cols[Math.floor(Math.random() * cols.length)]
+  }));
+  let t = 0;
+  (function frame() {
+    ctx.clearRect(0, 0, c.width, c.height);
+    parts.forEach(p => {
+      p.vy += p.g; p.x += p.vx; p.y += p.vy; p.vx *= .99; p.r += p.vr;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 3, p.s, p.s * .6); ctx.restore();
+    });
+    if (++t < 230) requestAnimationFrame(frame); else { ctx.clearRect(0, 0, c.width, c.height); c.classList.add('hidden'); }
+  })();
+}
+
+/* ---------- ACTIONS ---------- */
+function after(fn) { setTimeout(fn, 120); }
+const actions = {
+  /* setup */
+  addPerson(el) {
+    const famId = el.dataset.fam || null;
+    const input = $('#add-' + (famId || 'none'));
+    const names = (input.value || '').split(',');
+    const r = addPeople(names, famId);
+    if (r.skipped) toast('That name is already in the list.');
+    persistSetup(); renderSetup();
+    const again = $('#add-' + (famId || 'none')); if (again) again.focus();
+  },
+  removePerson(el) { removePerson(el.dataset.id); persistSetup(); renderSetup(); },
+  removeFam(el) { setup.people.forEach(p => { if (p.fam === el.dataset.id) p.fam = null; }); setup.families = setup.families.filter(f => f.id !== el.dataset.id); persistSetup(); renderSetup(); },
+  addFam() { addFamily(); persistSetup(); renderSetup(); },
+  bulkAdd() {
+    if (!bulkText.trim()) { bulkMsg = 'Paste some names first.'; renderSetup(); return; }
+    const r = applyBulk(bulkText);
+    bulkMsg = `Added ${r.added}${r.skipped ? `, skipped ${r.skipped} duplicate${r.skipped > 1 ? 's' : ''}` : ''}.`;
+    if (r.added) bulkText = '';
+    persistSetup(); renderSetup();
+  },
+  addRule() {
+    const { a, b, mutual } = ruleDraft;
+    if (!a || !b) return toast('Choose two people first.');
+    if (a === b) return toast('Pick two different people.');
+    if (setup.exclusions.some(r => (r.a === a && r.b === b && r.mutual === mutual) || (mutual && r.mutual && r.a === b && r.b === a))) return toast('That rule already exists.');
+    setup.exclusions.push({ id: uid(), a, b, mutual }); ruleDraft = { a: '', b: '', mutual: false };
+    persistSetup(); renderSetup();
+  },
+  removeRule(el) { setup.exclusions = setup.exclusions.filter(r => r.id !== el.dataset.id); persistSetup(); renderSetup(); },
+  clearRules() {
+    showModal({ title: 'Clear all rules?', html: `<p>This removes all ${setup.exclusions.length} individual exclusion rules. Family rules aren't affected.</p>`,
+      buttons: [{ label: 'Cancel' }, { label: 'Clear all', cls: 'btn-primary', onClick: () => { setup.exclusions = []; persistSetup(); renderSetup(); } }] });
+  },
+  loadSync() {
+    showModal({ title: 'Load Sync Code', html: `<p>Paste a <b>SYNC-…</b> code from your other device to restore the dashboard and Sent progress.</p><textarea id="syncIn" class="field font-mono !text-xs" rows="5" placeholder="SYNC-…"></textarea><p id="syncErr" class="text-cranberry hidden">That sync code isn't valid or is incomplete.</p>`,
+      buttons: [{ label: 'Cancel' }, { label: 'Load', cls: 'btn-green', onClick: () => {
+        const d = readSync($('#syncIn').value);
+        if (!d) { $('#syncErr').classList.remove('hidden'); return false; }
+        draw = { eventName: d.eventName || '', budget: d.budget || '', notes: d.notes || '', webLink: d.webLink || '', entries: d.entries };
+        persistDraw(); view = 'organizer'; render(); toast('Dashboard restored ✅');
+      } }] });
+  },
+  generate() {
+    const f = feasibility(); if (!f.ok) return toast('Fix the warning first.');
+    const ppl = setup.people, asg = generate(ppl);
+    if (!asg) return infoModal('Couldn’t find a draw', '<p>No valid draw was found with these rules. Try loosening a rule and generate again.</p>');
+    const ev = setup.eventName.trim(), bu = setup.budget.trim(), no = setup.notes.trim();
+    const entries = ppl.map((a, i) => {
+      const fam = famById(a.fam);
+      return { giver: a.name, fam: fam ? fam.name : '', color: fam ? fam.color : NEUTRAL, sent: false,
+        code: makeCode({ g: a.name, r: ppl[asg[i]].name, e: ev, b: bu, n: no }) };
+    });
+    draw = { eventName: ev, budget: bu, notes: no, webLink: detectHostedUrl(), entries };
+    persistDraw(); view = 'organizer'; render(); window.scrollTo(0, 0);
+  },
+  /* dashboard */
+  async copyAllMsgs() {
+    const t = draw.entries.map(e => `━━ ${e.giver} ━━\n${inviteMessage(e)}`).join('\n\n\n');
+    toast(await copyText(t) ? 'All messages copied 📋' : 'Copy failed — try again');
+  },
+  syncOut() {
+    const code = makeSync(draw);
+    showModal({ title: 'Desktop-to-Phone Sync', html: `<p>Copy this code, then on your other device choose <b>Organizer Mode → Load Sync Code</b>. It contains only blind codes — no matches are visible.</p><textarea id="syncOut" class="field font-mono !text-xs" rows="5" readonly>${esc(code)}</textarea>`,
+      buttons: [{ label: 'Close' }, { label: 'Copy sync code', cls: 'btn-green', onClick: async () => { toast(await copyText(code) ? 'Sync code copied 🔄' : 'Copy failed'); return false; } }] });
+    $('#syncOut').select();
+  },
+  async copyAllCodes() {
+    const t = draw.entries.map(e => `${e.giver}: ${e.code}`).join('\n');
+    toast(await copyText(t) ? 'All codes copied (backup)' : 'Copy failed — try again');
+  },
+  newDraw() {
+    showModal({ title: 'Start a new draw?', html: '<p>This erases the current blind codes and Sent progress. If anyone hasn’t received their code yet, they won’t be able to reveal their match. Your people list stays so you can re-draw.</p>',
+      buttons: [{ label: 'Keep current draw' }, { label: 'Erase & start over', cls: 'btn-primary', onClick: () => { draw = null; persistDraw(); render(); window.scrollTo(0, 0); } }] });
+  },
+  sms(el) { draw.entries[+el.dataset.i].sent = true; persistDraw(); after(renderDashboard); },
+  async copyMsg(el) {
+    const e = draw.entries[+el.dataset.i], ok = await copyText(inviteMessage(e));
+    if (ok) { e.sent = true; persistDraw(); renderDashboard(); toast(`Message for ${e.giver} copied ✅`); } else toast('Copy failed — try again');
+  },
+  async copyLinkOrCode(el) {
+    const e = draw.entries[+el.dataset.i], l = magicLink(e);
+    toast(await copyText(l || e.code) ? (l ? 'Link copied 🔗' : 'Code copied') : 'Copy failed — try again');
+  },
+  /* participant */
+  manual(el, ev) { ev.preventDefault(); participant.linked = false; participant.name = ''; participant.error = ''; participant.code = ''; renderReveal(); const i = $('#pcode'); if (i) i.focus(); },
+  async pasteCode() {
+    try { const t = await navigator.clipboard.readText(); participant.code = (t.match(/SANTA-[A-Za-z0-9_-]+/i) || [t.trim()])[0]; participant.error = ''; renderReveal(); }
+    catch (e) { toast('Couldn’t read the clipboard — paste into the box instead.'); const i = $('#pcode'); if (i) i.focus(); }
+  },
+  unwrap() {
+    const p = participant, r = decodeCode(p.code);
+    if (!r.data) { p.error = p.code.trim() ? errMsg(r.err) : 'Please paste your code first.'; p.linked = false; renderReveal(); return; }
+    p.error = ''; p.phase = 'shaking'; renderReveal();
+    const wait = matchMedia('(prefers-reduced-motion: reduce)').matches ? 200 : 1300;
+    setTimeout(() => { p.match = r.data; p.phase = 'revealed'; renderReveal(); startConfetti(); }, wait);
+  },
+  hideClear() {
+    participant = { linked: false, code: '', name: '', error: '', match: null, phase: 'idle' };
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    clearUrlCode(); renderReveal(); window.scrollTo(0, 0);
+  }
+};
+const changes = {
+  renameFam(el) { const f = famById(el.dataset.id); const v = el.value.trim(); if (f && v) { f.name = v; persistSetup(); renderSetup(); } else if (f) el.value = f.name; },
+  movePerson(el) { const p = personById(el.dataset.id); if (p) { p.fam = el.value || null; persistSetup(); renderSetup(); } },
+  familyRule(el) { setup.familyRule = el.checked; persistSetup(); renderSetup(); },
+  ruleA(el) { ruleDraft.a = el.value; }, ruleB(el) { ruleDraft.b = el.value; }, ruleMutual(el) { ruleDraft.mutual = el.checked; },
+  toggleSent(el) { draw.entries[+el.dataset.i].sent = el.checked; persistDraw(); renderDashboard(); },
+  weblinkCommit() { persistDraw(); renderDashboard(); }
+};
+const inputs = {
+  evt(el) { setup[el.dataset.field] = el.value; persistSetup(); },
+  bulk(el) { bulkText = el.value; },
+  weblink(el) {
+    draw.webLink = el.value.trim(); persistDraw();
+    const v = draw.webLink;
+    $('#linkWarn').classList.toggle('hidden', !(v && !validWeb(v)));
+    $('#linkHint').classList.toggle('hidden', !!v);
+  },
+  pcode(el) { participant.code = el.value; if (participant.error) { participant.error = ''; $('#pErr').classList.add('hidden'); } }
+};
+app.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (el && actions[el.dataset.act]) actions[el.dataset.act](el, e); });
+app.addEventListener('change', e => { const el = e.target.closest('[data-chg]'); if (el && changes[el.dataset.chg]) changes[el.dataset.chg](el, e); });
+app.addEventListener('input', e => { const el = e.target.closest('[data-inp]'); if (el && inputs[el.dataset.inp]) inputs[el.dataset.inp](el, e); });
+app.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { const el = e.target.closest('[data-enter]'); if (el && actions[el.dataset.enter]) { e.preventDefault(); actions[el.dataset.enter](el, e); } } });
+app.addEventListener('toggle', e => { if (e.target.id === 'bulkDetails') bulkOpen = e.target.open; }, true);
+
+window.addEventListener('hashchange', () => { if (/^#SANTA-/i.test(location.hash)) { loadFromUrl(); render(); } });
+
+/* ---------- init ---------- */
+loadFromUrl();
+render();
+})();
+</script>
+</body>
+</html>
